@@ -27,10 +27,39 @@ services:
       DATABASE_URL: postgresql://salesbench_reader:demo_reader@db:5432/salesbench
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      OLIST_DATABASE_URL: postgresql://salesbench_reader:demo_reader@db:5432/salesbench
+      LLM_CURRENCY: ${LLM_CURRENCY:-USD}
+      LLM_INPUT_PRICE_USD: ${LLM_INPUT_PRICE_USD:-}
+      LLM_OUTPUT_PRICE_USD: ${LLM_OUTPUT_PRICE_USD:-}
+      LLM_INPUT_PRICE_RUB: ${LLM_INPUT_PRICE_RUB:-}
+      LLM_OUTPUT_PRICE_RUB: ${LLM_OUTPUT_PRICE_RUB:-}
+      ANALYSIS_MAX_CALLS: ${ANALYSIS_MAX_CALLS:-12}
+      ANALYSIS_MAX_TOKENS: ${ANALYSIS_MAX_TOKENS:-32000}
+      ANALYSIS_MAX_OUTPUT_TOKENS: ${ANALYSIS_MAX_OUTPUT_TOKENS:-1000}
+      ANALYSIS_MAX_SECONDS: ${ANALYSIS_MAX_SECONDS:-120}
+      ANALYSIS_MAX_ATTEMPTS: ${ANALYSIS_MAX_ATTEMPTS:-2}
       LLM_ENDPOINT: ${LLM_ENDPOINT:-https://api.openai.com/v1}
     volumes:
       - ./results:/app/results
     restart: "no"
+
+  web:
+    <<: *app
+    entrypoint: ["python", "-m", "salesbench.web"]
+    command: ["--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes: []
+
+  olist-import:
+    <<: *app
+    profiles: ["import"]
+    entrypoint: ["python", "-m", "salesbench.olist"]
+    command: ["/data/v2", "--version", "2"]
+    environment:
+      OLIST_ADMIN_URL: postgresql://salesbench_owner:demo_owner@db:5432/salesbench
+    volumes:
+      - ./data/olist:/data:ro
 
   tests:
     <<: *app

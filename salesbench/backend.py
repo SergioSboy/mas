@@ -2,32 +2,23 @@
 import json
 import os
 import time
+from pathlib import Path
+from threading import Lock
 import urllib.error
 import urllib.request
 from .templates import TEMPLATES, intent
 from .tools import statistics
 
-PROMPTS = {
- 'Planner': '''Ты Planner. Декомпозируй вопрос в subquestions (список строк).
-Верни JSON {"subquestions":[...],"steps":[{"role":"SQL","instruction":"..."},{"role":"Analyst","instruction":"..."},{"role":"Critic","instruction":"..."}]}.
-Порядок определяется зависимостями: SQL до Analyst, Critic в конце.
-При исправлении только сводки можешь пропустить SQL. Один SQL должен давать итоговую таблицу.''',
- 'SQL': '''Ты SQL Agent. Верни JSON {"sql":"SELECT ..."}. Используй схему, правила,
-план и ошибки. Запрос выполнит инструмент PostgreSQL. Не выдумывай результаты.''',
- 'Analyst': '''Ты Analyst Agent. Детерминированный инструмент уже вычислил statistics.
-По rows и statistics верни JSON {"chart":"bar или line","summary":"краткая сводка на русском",
-"claim":{"label":"метка одной строки","value":число из этой строки}}.
-Для динамики по месяцам используй line, для категорий bar. Не добавляй неподтвержденных чисел.''',
- 'Critic': '''Ты Critic/Verifier. Проверь соответствие SQL вопросу и правилам, затем таблицу,
-тип графика и сводку. Особое внимание статусам и дубликатам после JOIN.
-Верни JSON {"ok":true/false,"target":"SQL или Analyst","reason":"причина"}.
-Не принимай правильный синтаксис за доказательство правильного смысла.''',
- 'Single': '''Ты единственный агент, решающий вопрос инструментами.
-Каждый ход верни один JSON. Для SQL: {"action":"sql","sql":"SELECT ..."}.
-После чтения rows и statistics: {"action":"report","chart":"bar или line",
-"summary":"краткая сводка на русском","claim":{"label":"метка строки","value":число строки}}.
-При ошибке инструмента исправь решение. Проверь бизнес-правила сам. Для месяцев line, иначе bar.'''
-}
+PROMPTS = json.loads((Path(__file__).with_name("prompts") / "fixture-v1.json").read_text(encoding="utf-8"))
+
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+LIVE_HTTP = urllib.request.build_opener(NoRedirect())
 
 
 class BudgetExceeded(RuntimeError):
@@ -44,22 +35,37 @@ class Backend:
         self.output_tokens=0
         self.usage_known=True
         self.events=[]
+        self.lock=Lock()
+        self.pending=0
+        self.cancel=getattr(args, "cancel", None)
 
     def elapsed(self):
         return time.monotonic()-self.started
 
-    def call(self, role, board):
-        if self.calls>=self.args.max_calls or self.elapsed()>=self.args.max_seconds:
-            raise BudgetExceeded('Лимит вызовов или времени')
-        text=json.dumps(board,ensure_ascii=False)
-        system=PROMPTS[role]+'\nОтвет только в формате JSON.'
-        # UTF-8 bytes + message overhead: conservative admission estimate, not measured usage.
-        reserve=len((system+text).encode('utf-8'))+256+self.args.max_output_tokens
-        if self.mode=='live' and (not self.usage_known or self.input_tokens+self.output_tokens+reserve>self.args.max_tokens):
-            raise BudgetExceeded('Недостаточно общего токен-бюджета для следующего вызова')
-        self.calls+=1
-        event=dict(role=role,request=json.loads(text),call=self.calls)
+    def call(self, role, board, *, system=None):
+        text = json.dumps(board, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        versioned = system is not None
+        system = (system or PROMPTS[role]) + "\nОтвет только в формате JSON."
+        chars = len(system) + len(text)
+        estimate = max(chars // 2, len((system + text).encode("utf-8")) // 3) if versioned else len((system + text).encode("utf-8"))
+        reserve = estimate + 256 + self.args.max_output_tokens
+        with self.lock:
+            if self.cancel is not None and self.cancel.is_set():
+                raise BudgetExceeded("canceled")
+            if self.calls >= self.args.max_calls or self.elapsed() >= self.args.max_seconds:
+                raise BudgetExceeded("Лимит вызовов или времени")
+            if self.mode == "live" and (
+                not self.usage_known
+                or self.input_tokens + self.output_tokens + self.pending + reserve > self.args.max_tokens
+            ):
+                raise BudgetExceeded("Недостаточно общего токен-бюджета для следующего вызова")
+            self.calls += 1
+            self.pending += reserve
+            event = dict(kind="llm", role=role, call=self.calls, model=self.args.model)
+        if not versioned:
+            event["request"] = json.loads(text)
         start=time.monotonic()
+        usage_pair = (None, None)
         try:
             if self.mode=='demo':
                 result=self.scripted(role,board)
@@ -69,36 +75,40 @@ class Backend:
                     data=json.dumps(dict(model=self.args.model,messages=[dict(role='system',content=system),dict(role='user',content=text)],response_format=dict(type='json_object'),max_completion_tokens=self.args.max_output_tokens)).encode(),
                     headers={'Content-Type':'application/json','Authorization':'Bearer '+os.environ['OPENAI_API_KEY']},method='POST')
                 timeout=min(45,max(0.1,self.args.max_seconds-self.elapsed()))
-                try:
-                    with urllib.request.urlopen(request,timeout=timeout) as response:
-                        body=json.load(response)
-                except Exception:
-                    self.usage_known=False
-                    raise
+                open_request = LIVE_HTTP.open if versioned else urllib.request.urlopen
+                with open_request(request, timeout=timeout) as response:
+                    body=json.load(response)
                 usage=body.get('usage') or {}
                 inp,out=usage.get('prompt_tokens'),usage.get('completion_tokens')
-                if isinstance(inp,int) and isinstance(out,int):
-                    self.input_tokens+=inp
-                    self.output_tokens+=out
-                    event['usage']=dict(input_tokens=inp,output_tokens=out)
-                else:
-                    self.usage_known=False
-                    event['usage']=None
+                usage_pair = tuple(value if type(value) is int and value >= 0 else None for value in (inp, out))
+                event["usage"] = dict(zip(("input_tokens", "output_tokens"), usage_pair))
+                if versioned:
+                    for field in ("model", "provider", "system_fingerprint"):
+                        if isinstance(body.get(field), str):
+                            event[f"reported_{field}"] = body[field][:200]
                 result=json.loads(body['choices'][0]['message']['content'])
             if not isinstance(result,dict):
                 raise ValueError('Модель вернула не JSON-объект')
-            event['response']=result
+            if not versioned:
+                event["response"] = result
             return result
         except urllib.error.HTTPError as exc:
             # Do not persist headers, API key or provider response body.
             event['error']=f'HTTP {exc.code}'
             raise RuntimeError(event['error']) from None
         except Exception as exc:
-            event['error']=str(exc)
+            event['error']=type(exc).__name__ if versioned else str(exc)
             raise
         finally:
             event['seconds']=time.monotonic()-start
-            self.events.append(event)
+            with self.lock:
+                self.pending -= reserve
+                if self.mode == "live":
+                    if None in usage_pair:
+                        self.usage_known = False
+                    self.input_tokens += usage_pair[0] or 0
+                    self.output_tokens += usage_pair[1] or 0
+                self.events.append(event)
 
     def scripted(self, role, board):
         """Fixed responses are intentional teaching fixtures, not LLM reasoning."""
@@ -127,4 +137,14 @@ class Backend:
         cost=0.0 if self.mode=='demo' else None
         if self.mode=='live' and known and self.args.input_price is not None and self.args.output_price is not None:
             cost=(self.input_tokens*self.args.input_price+self.output_tokens*self.args.output_price)/1_000_000
-        return dict(calls=self.calls,input_tokens=self.input_tokens if known else None,output_tokens=self.output_tokens if known else None,known_input_tokens=self.input_tokens,known_output_tokens=self.output_tokens,usage_complete=known,cost_usd=cost,seconds=self.elapsed())
+        rates = (
+            (self.args.input_price, self.input_tokens),
+            (self.args.output_price, self.output_tokens),
+        )
+        known_rates = [rate * tokens for rate, tokens in rates if rate is not None]
+        lower = sum(known_rates) / 1_000_000 if known_rates else None
+        if self.mode == "demo":
+            lower = 0.0
+        currency = getattr(self.args, "currency", "USD")
+        return dict(currency=currency, cost=cost, known_cost=lower,
+                    known_cost_usd=lower if currency == "USD" else None,calls=self.calls,input_tokens=self.input_tokens if known else None,output_tokens=self.output_tokens if known else None,known_input_tokens=self.input_tokens,known_output_tokens=self.output_tokens,usage_complete=known,cost_usd=cost if currency == "USD" else None,seconds=self.elapsed())

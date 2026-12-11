@@ -13,14 +13,38 @@ GOLD = {
 }
 
 
+EVALUATOR_VERSION = "fixture-v2"
+SCALAR_TASKS = frozenset({"T5"})
+
+
+def tables_equal(actual, expected, *, scalar=False):
+    """For scalar tasks compare the one numeric result without its display label."""
+    if len(actual) != len(expected) or (scalar and len(expected) != 1):
+        return False
+
+    def sort_key(row):
+        return (str(row["label"]), row["value"] is None, row["value"] or 0)
+
+    def equivalent(a, b):
+        if a is None or b is None:
+            return a is None and b is None
+        return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
+
+    return all(
+        (scalar or a["label"] == b["label"]) and equivalent(a["value"], b["value"])
+        for a, b in zip(sorted(actual, key=sort_key), sorted(expected, key=sort_key))
+    )
+
+
 def assess(db, task, state, require_complete=False):
-    expected=query(db,GOLD[task['id']])
-    actual=state.get('rows',[])
-    expected=sorted(expected,key=lambda r:r['label'])
-    actual=sorted(actual,key=lambda r:r['label'])
-    numeric=len(actual)==len(expected) and all(a['label']==b['label'] and math.isclose(a['value'],b['value'],rel_tol=1e-6,abs_tol=1e-6) for a,b in zip(actual,expected))
-    report=state.get('report',{})
-    chart=report.get('chart')==task['chart']
-    # Numeric claim is validated by the shared reporting tool. Prose still needs manual review.
-    complete=bool(report.get('summary')) and bool(report.get('claim'))
-    return dict(success=bool(numeric and chart and complete and (not require_complete or state.get('completed',False))),table_correct=numeric,chart_correct=chart,report_present=complete,expected=expected)
+    expected = query(db, GOLD[task["id"]])
+    numeric = tables_equal(state.get("rows", []), expected, scalar=task["id"] in SCALAR_TASKS)
+    report = state.get("report", {})
+    chart = report.get("chart") == task["chart"]
+    report_present = bool(report.get("summary")) and bool(report.get("claim"))
+    delivered = bool(state.get("completed"))
+    success = numeric and chart and report_present and (delivered or not require_complete)
+    return dict(
+        success=success, table_correct=numeric, chart_correct=chart, report_present=report_present,
+        delivered=delivered, correct_table_undelivered=numeric and not delivered, expected=expected,
+    )

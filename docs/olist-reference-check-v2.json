@@ -1,0 +1,55 @@
+{
+  "D01": {
+    "rows": 1,
+    "independent_csv_match": true
+  },
+  "D02": {
+    "rows": 12
+  },
+  "D03": {
+    "rows": 5
+  },
+  "E01": {
+    "rows": 1,
+    "independent_csv_match": true
+  },
+  "E02": {
+    "rows": 12
+  },
+  "E03": {
+    "rows": 27
+  },
+  "E04": {
+    "rows": 1,
+    "independent_csv_match": true
+  },
+  "E05": {
+    "rows": 8
+  },
+  "E06": {
+    "rows": 73
+  },
+  "E07": {
+    "rows": 10
+  },
+  "E08": {
+    "rows": 27
+  },
+  "E09": {
+    "rows": 1
+  },
+  "E10": {
+    "rows": 27
+  },
+  "E11": {
+    "rows": 1,
+    "independent_csv_match": true
+  },
+  "E12": {
+    "rows": 1,
+    "independent_csv_match": true
+  },
+  "E13": {
+    "rows": 8
+  }
+}

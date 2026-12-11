@@ -5,13 +5,14 @@ import datetime
 import json
 import os
 import random
+import sys
 from pathlib import Path
 from salesbench.config import load_environment
 from salesbench.architectures import RUNNERS
 from salesbench.backend import Backend
 from salesbench.data import TASKS
 from salesbench.database import Database,database_info
-from salesbench.evaluate import assess
+from salesbench.evaluate import EVALUATOR_VERSION, assess
 from salesbench.reporting import write_report
 
 ROOT=Path(__file__).resolve().parent
@@ -67,7 +68,7 @@ def main():
     random.Random(args.seed).shuffle(schedule)
     runs=[]
     config={k:(str(v) if isinstance(v,Path) else v) for k,v in vars(args).items()}
-    config.update(created_utc=stamp,fixture_orders=48,fixture_customers=6,database=db_info,python='psycopg 3',demo_faults='T3: amount вместо total, T5: пропущен status в первой попытке' if args.backend=='demo' else None)
+    config.update(evaluator_version=EVALUATOR_VERSION, dataset_version="salesbench-fixture-v1", created_utc=stamp,fixture_orders=48,fixture_customers=6,database=db_info,python='psycopg 3',demo_faults='T3: amount вместо total, T5: пропущен status в первой попытке' if args.backend=='demo' else None)
     for task,variant,repeat in schedule:
         backend=Backend(args.backend,args)
         state,first=RUNNERS[variant](db,task,backend)
@@ -80,4 +81,9 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "ask":
+        from salesbench.__main__ import main as ask
+        del sys.argv[1]
+        ask()
+    else:
+        main()

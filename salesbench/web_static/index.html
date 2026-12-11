@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Salesbench · Анализ продаж</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">Salesbench</span>
+    <details class="history-panel">
+      <summary>История</summary>
+      <ul id="history"></ul>
+      <p class="history-empty">Запросов пока нет</p>
+    </details>
+  </header>
+  <main>
+    <h1>Анализ продаж</h1>
+    <form id="form">
+      <label class="sr-only" for="question">Вопрос</label>
+      <textarea id="question" maxlength="4000" required placeholder="Сколько всего заказов в Olist с любым статусом?"></textarea>
+      <div class="examples" id="demo-examples">
+        <button type="button" class="example" data-question="Сколько всего заказов?">Все заказы</button>
+        <button type="button" class="example" data-question="Сколько заказов по статусам?">Заказы по статусам</button>
+        <button type="button" class="example" data-question="Сколько заказов по месяцам?">Заказы по месяцам</button>
+      </div>
+      <div class="controls">
+        <label>Режим
+          <select id="mode"><option value="demo">Демо без ключа</option><option value="live">С моделью</option></select>
+        </label>
+        <label>Архитектура
+          <select id="variant"><option value="pipeline">Pipeline</option><option value="agent">Agent</option><option value="mas1">MAS-1</option><option value="mas2">MAS-2</option></select>
+        </label>
+        <label>Данные
+          <select id="dataset"><option value="fixture">Учебные продажи</option><option value="olist">Olist</option></select>
+        </label>
+        <div class="actions">
+          <button type="submit">Запустить</button>
+          <button id="cancel" class="secondary" type="button" hidden>Остановить</button>
+        </div>
+      </div>
+    </form>
+    <p id="status" role="status"></p>
+    <article id="result" hidden>
+      <div class="result-head"><h2 id="answer-heading">Результат</h2><a id="download" href="/">Скачать JSON</a></div>
+      <p id="answer"></p>
+      <div id="output" hidden>
+        <figure class="chart-card">
+          <figcaption><strong id="chart-title"></strong><span id="chart-source"></span></figcaption>
+          <div id="chart"></div>
+        </figure>
+        <details id="data-table"><summary>Данные графика <span id="row-count"></span></summary><div class="table-wrap">
+          <table><thead><tr><th scope="col">Группа</th><th scope="col">Значение</th></tr></thead><tbody id="rows"></tbody></table>
+        </div></details>
+      </div>
+      <details id="sql-section"><summary>Выполненный SQL</summary><pre id="sql"></pre></details>
+      <details><summary>Шаги и ошибки</summary><ol id="steps"></ol></details>
+      <details><summary>Расход ресурсов</summary><dl id="metrics"></dl></details>
+    </article>
+  </main>
+</body>
+</html>

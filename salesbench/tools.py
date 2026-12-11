@@ -5,18 +5,19 @@ import psycopg
 from psycopg import sql as pgsql
 
 
-def query(database, sql, timeout=2):
+def query(database, sql, timeout=2, *, guarded=False):
     """Real PostgreSQL, reader role, read-only transaction and server timeout.
 
     Execute one prepared SELECT subquery, cap results on the server, convert
     PostgreSQL NUMERIC values to JSON-compatible numbers at the tool boundary.
     """
-    if not isinstance(sql,str) or not sql.lstrip().lower().startswith(('select','with')):
+    if not isinstance(sql,str) or (not guarded and not sql.lstrip().lower().startswith(('select','with'))):
         raise ValueError('Разрешён только SELECT или WITH')
     statement=sql.strip().removesuffix(';')
     with psycopg.connect(database.dsn,connect_timeout=5) as db:
         db.read_only=True
-        db.execute(pgsql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(pgsql.Identifier(database.schema)))
+        order = 'SET LOCAL search_path TO pg_catalog, {}' if guarded else 'SET LOCAL search_path TO {}, pg_catalog'
+        db.execute(pgsql.SQL(order).format(pgsql.Identifier(database.schema)))
         db.execute("SELECT set_config('statement_timeout', %s, true)",(str(max(1,int(timeout*1000))),))
         with db.cursor() as cursor:
             cursor.execute('SELECT * FROM ('+statement+') AS sb_result LIMIT 501',prepare=True)

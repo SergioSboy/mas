@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY main.py init_db.py ./
 COPY salesbench/ ./salesbench/
 COPY tests/ ./tests/
+COPY experiments/ ./experiments/
 
 USER app
 ENTRYPOINT ["python", "main.py"]
