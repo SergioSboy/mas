@@ -139,21 +139,24 @@ class Analysis:
             return True
         return False
 
-    def execute(self, body, role="SQL", *, track=True):
+    def execute(self, body, role="SQL", *, track=True, round_number=None, primary=False):
         self.check()
         start = monotonic()
-        event = dict(kind="sql", role=role)
+        event = dict(kind="sql", role=role, first_candidate=(self.first is None if track else primary))
+        if round_number is not None:
+            event["round"] = round_number
         candidate = None
         try:
             if body.get("action") != "sql":
                 raise ValueError("Ожидалось действие sql")
             statement = required_text(body, "sql", 16000)
+            event["sql"] = statement
             statement = validate(statement, self.db.schema, catalog.allowed_tables(self.dataset))
             remaining = self.backend.args.max_seconds - self.backend.elapsed()
             rows = query(self.db, statement, timeout=min(2, remaining), guarded=True)
             candidate = Candidate(statement, rows)
             self.scored_candidates.append(rows)
-            event.update(rows=len(rows), sql=statement)
+            event.update(rows=len(rows), result_rows=rows)
         except Exception as exc:
             code = getattr(exc, "sqlstate", None)
             event["error"] = code or type(exc).__name__
@@ -268,11 +271,11 @@ class Analysis:
                 target = "Analyst" if role in ("Analyst", "Critic") else "SQL"
         raise BudgetExceeded("repair_limit")
 
-    def worker(self, instruction, lens):
+    def worker(self, instruction, lens, round_number, primary):
         try:
             return self.execute(
                 self.call("SQL", instruction=instruction, independent_focus=lens),
-                lens, track=False,
+                lens, track=False, round_number=round_number, primary=primary,
             )
         except BudgetExceeded as exc:
             self.events.append(dict(kind="error", role=lens, message=str(exc)))
@@ -295,10 +298,10 @@ class Analysis:
             lenses = ("Основной SQL", "Независимый SQL, проверь зерно и альтернативный способ")
             if independent and attempt == 0:
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    jobs = [pool.submit(self.worker, current, lens) for lens in lenses]
+                    jobs = [pool.submit(self.worker, current, lens, 1, i == 0) for i, lens in enumerate(lenses)]
                     outcomes = [job.result() for job in jobs]
             else:
-                outcomes = [self.worker(current, lenses[0])]
+                outcomes = [self.worker(current, lenses[0], attempt + 1, attempt == 0)]
             if self.first is None:
                 self.first = outcomes[0] or Candidate("", [])
             candidates = [candidate for candidate in outcomes if candidate]
@@ -320,7 +323,9 @@ class Analysis:
             index = decision.get("index")
             if action != "select" or type(index) is not int or not 0 <= index < len(candidates):
                 raise ValueError("Некорректный выбор арбитра")
-            self.events.append(dict(kind="arbitration", role="Arbiter", reason=reason, index=index))
+            selected_role = [lens for lens, outcome in zip(lenses, outcomes) if outcome][index]
+            self.events.append(dict(kind="arbitration", role="Arbiter", reason=reason, index=index,
+                                    round=attempt + 1, selected_role=selected_role))
             self.candidate = candidates[index]
             self.deliver(self.candidate, self.call("Analyst", **self.candidate.preview()))
             self.status = "answered"

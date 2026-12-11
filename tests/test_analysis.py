@@ -89,6 +89,15 @@ class AnalysisTests(unittest.TestCase):
                     self.assertEqual(result["first_rows"], result["rows"])
                     self.assertEqual(result["metrics"]["mcp_calls"], 3 if semantic else 1)
                     self.assertEqual(result["metrics"]["sql_calls"], 2 if variant == "mas2" else 1)
+                    attempts = [e for e in result["steps"] if e["kind"] == "sql"]
+                    primary, = [e for e in attempts if e["first_candidate"]]
+                    self.assertEqual(primary["result_rows"], result["first_rows"])
+                    if variant == "mas2":
+                        self.assertEqual(primary["role"], "Основной SQL")
+                        decision, = [e for e in result["steps"] if e["kind"] == "arbitration"]
+                        chosen, = [e for e in attempts if e["round"] == decision["round"]
+                                   and e["role"] == decision["selected_role"]]
+                        self.assertEqual(chosen["sql"], result["sql"])
                     calls = result["llm_trace"]
                     self.assertEqual(any(e["role"] == "Critic" for e in calls), variant == "mas1" and critic)
                     self.assertEqual(result["metrics"]["input_tokens"], 50 * len(calls))

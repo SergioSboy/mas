@@ -65,9 +65,9 @@ EVAL = (
             AND order_purchase_timestamp >= '2018-01-01' AND order_purchase_timestamp < '2019-01-01'
             GROUP BY 1""", "line"),
     Task("E14", "Какая была чистая прибыль по категориям после себестоимости?",
-         expected_status="unsupported", concepts=("себестоимост", "нет")),
+         expected_status="unsupported", concepts=("себестоимост",)),
     Task("E15", "Какой регион показал лучший результат?",
          expected_status="clarify", concepts=("по как", "?")),
     Task("E16", "Сколько денег фактически вернули покупателям в 2017 году?",
-         expected_status="unsupported", concepts=("возврат", "нет")),
+         expected_status="unsupported", concepts=("возврат",)),
 )

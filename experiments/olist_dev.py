@@ -13,5 +13,5 @@ DEV = (
     Task("D03", "Покажи общую сумму записанных оплат по способам оплаты, все статусы.",
          "SELECT payment_type label, sum(payment_value) value FROM order_payments GROUP BY 1"),
     Task("D04", "Сколько было фактических возвратов товара?",
-         expected_status="unsupported", concepts=("возврат", "нет")),
+         expected_status="unsupported", concepts=("возврат",)),
 )

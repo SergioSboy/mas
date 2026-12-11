@@ -10,13 +10,14 @@
 <body>
   <header class="topbar">
     <span class="brand">Salesbench</span>
+    <nav><a id="pilot-link" href="/?view=pilot">Разбор пилота</a></nav>
     <details class="history-panel">
       <summary>История</summary>
       <ul id="history"></ul>
       <p class="history-empty">Запросов пока нет</p>
     </details>
   </header>
-  <main>
+  <main id="analysis">
     <h1>Анализ продаж</h1>
     <form id="form">
       <label class="sr-only" for="question">Вопрос</label>
@@ -59,6 +60,28 @@
       <details><summary>Шаги и ошибки</summary><ol id="steps"></ol></details>
       <details><summary>Расход ресурсов</summary><dl id="metrics"></dl></details>
     </article>
+  </main>
+  <main id="pilot" hidden>
+    <h1>Разбор пилота</h1>
+    <p>Одна задача Olist, четыре архитектуры. Выберите запись, чтобы сравнить ответы и открыть ход решения.</p>
+    <label class="file-label">Открыть сохранённый запуск
+      <input id="pilot-files" type="file" multiple accept=".json,.jsonl">
+    </label>
+    <p id="pilot-status" role="status">Выберите plan.json и runs.jsonl из одной папки пилота.</p>
+    <div id="pilot-body" hidden>
+      <label>Задача и повтор <select id="pilot-task"></select></label>
+      <h2 id="pilot-question"></h2>
+      <div class="table-wrap">
+        <table class="comparison"><thead><tr><th>Архитектура</th><th>Первый SQL</th><th>Итог</th><th>Время, с</th><th>Расход</th></tr></thead><tbody id="pilot-list"></tbody></table>
+      </div>
+      <article id="pilot-run" hidden>
+        <h2 id="pilot-heading"></h2>
+        <p id="pilot-summary"></p>
+        <div id="pilot-figure" hidden class="chart-card"><strong id="pilot-chart-title"></strong>
+          <span id="pilot-chart-source"></span><div id="pilot-chart"></div></div>
+        <div id="pilot-details"></div>
+      </article>
+    </div>
   </main>
 </body>
 </html>

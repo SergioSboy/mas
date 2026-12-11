@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,10 +17,11 @@ from salesbench.config import load_environment
 from salesbench.evaluate import tables_equal
 from salesbench.service import reader, run, settings_from_env, VARIANTS
 from salesbench.tools import query
+from .pilot_report import write_pilot_report
 from .olist_dev import DEV
 from .olist_holdout import EVAL
 
-VERSION = "olist-evaluator-v1"
+VERSION = "olist-evaluator-v2"
 MAIN = tuple((name, name, True, True) for name in VARIANTS)
 ABLATIONS = (
     ("mas1", "mas1", True, True),
@@ -28,11 +30,34 @@ ABLATIONS = (
 )
 
 
+# A preliminary language check; archived answers also receive blind human review.
+DATA_NOUN = r"(?:данн\w*|сведени\w*|информаци\w*|поле|полей|поля|таблиц\w*|запис(?:и|ей|ь))"
+MISSING_DATA = re.compile(
+    rf"\b(?:нет|без|недостаточно|отсутству\w*|не\s+(?:содерж\w*|хват\w*))\s+"
+    rf"(?:(?:достаточн|доступн|нужн|соответствующ|необходим|отдельн|таки|така)\w*\s+){{0,2}}{DATA_NOUN}\b|"
+    rf"(?<!в )(?<!по )\b{DATA_NOUN}\b[^,;.!?]{{0,100}}?\s+(?<!не )(?:отсутству\w*|недоступ\w*|нет|"
+    rf"не\s+(?:представлен\w*|предоставлен\w*|указан\w*|фиксиру\w*|собира\w*|хран\w*))\b|"
+    r"\b(?:olist|датасет\w*|набор\w*|баз[аеуы])\b[^,;.!?]{0,80}?\bне\s+"
+    r"(?:содерж\w*|фиксиру\w*|учитыва\w*|отраж\w*|хран\w*)\b"
+)
+
+
+def disposition_matches(task, result):
+    if result["status"] != task.expected_status:
+        return False
+    message = " ".join(result["message"].casefold().replace("ё", "е").split())
+    if task.expected_status == "clarify":
+        return all(word in message for word in task.concepts)
+    # Keep reason, data context and subject in the same sentence.
+    return any(MISSING_DATA.search(sentence)
+               and all(word in sentence for word in task.concepts)
+               for sentence in re.split(r"[.!?;,\n]+", message))
+
+
 def assess(task, result, expected):
     delivered = result["status"] in ("answered", "clarify", "unsupported")
     if task.expected_status != "answered":
-        message = result["message"].lower()
-        match = result["status"] == task.expected_status and all(word in message for word in task.concepts)
+        match = disposition_matches(task, result)
         return dict(first_candidate_success=None, table_correct=None, chart_correct=None, format_correct=None,
                     disposition_correct=match, delivered=delivered, final_success=match,
                     correct_undelivered=False, manual_review_needed=True)
@@ -45,7 +70,7 @@ def assess(task, result, expected):
     return dict(first_candidate_success=first, table_correct=table, chart_correct=chart, format_correct=format_ok,
                 disposition_correct=result["status"] == "answered", delivered=delivered,
                 final_success=table and chart and format_ok and result["status"] == "answered",
-                correct_undelivered=interim and not delivered, manual_review_needed=True)
+                correct_undelivered=interim and not (result["status"] == "answered" and table), manual_review_needed=True)
 
 
 def summarize(records):
@@ -146,6 +171,7 @@ def main():
         print(json.dumps({key: len(rows) for key, rows in references.items()}))
         return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+    plan["campaign_id"] = stamp
     out = args.out or Path("results") / f"olist_{args.phase}_{stamp}"
     out.mkdir(parents=True, exist_ok=False)
     (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2))
@@ -155,7 +181,9 @@ def main():
         for repeat, task, (name, variant, critic, semantic) in schedule:
             result = run(task.question, variant, "olist", settings, critic=critic, semantic=semantic, db=db)
             assessment = assess(task, result, references.get(task.id))
-            record = dict(configuration=name, task=task.id, repeat=repeat, result=result, assessment=assessment)
+            record = dict(campaign_id=stamp, configuration=name, task=task.id, repeat=repeat, result=result, assessment=assessment)
+            if args.phase == "pilot" and task.sql:
+                record["reference_rows"] = references[task.id]
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
             stream.flush()
             records.append(record)
@@ -166,6 +194,8 @@ def main():
                 writer.writeheader()
                 for configuration, metrics in comparison.items():
                     writer.writerow(dict(configuration=configuration, **metrics))
+            if args.phase == "pilot":
+                write_pilot_report(out, plan, records)
             print(name, task.id, repeat, result["status"], flush=True)
             cost = result["metrics"]["cost"]
             if cost is None:

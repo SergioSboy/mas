@@ -158,21 +158,21 @@ function drawTrend(input, container) {
   chartObserver.observe(container);
 }
 
-function drawChart(rows, type, job) {
-  const container = element("chart");
+function drawChart(rows, type, job, prefix = "") {
+  const container = element(prefix + "chart");
   container.replaceChildren();
-  element("row-count").textContent = "(" + rows.length + ")";
-  element("chart-source").textContent = (job.dataset === "olist" ? "Olist" : "Учебные продажи") + " · PostgreSQL";
+  if (!prefix) element("row-count").textContent = "(" + rows.length + ")";
+  element(prefix + "chart-source").textContent = (job.dataset === "olist" ? "Olist" : "Учебные продажи") + " · PostgreSQL";
   if (rows.length === 1) {
-    element("chart-title").textContent = rows[0].label;
+    element(prefix + "chart-title").textContent = rows[0].label;
     const value = tag("strong", chartNumbers.format(rows[0].value));
     value.className = "single-value";
     container.append(value);
   } else if (type === "line") {
-    element("chart-title").textContent = "Динамика по периодам";
+    element(prefix + "chart-title").textContent = "Динамика по периодам";
     drawTrend(rows, container);
   } else {
-    element("chart-title").textContent = "Сравнение групп";
+    element(prefix + "chart-title").textContent = "Сравнение групп";
     drawBars(rows, container);
   }
 }
@@ -229,41 +229,217 @@ async function select(id) {
   }
 }
 
-element("mode").addEventListener("change", () => {
-  element("demo-examples").hidden = element("mode").value !== "demo";
-});
+function initAnalysis() {
+  element("mode").addEventListener("change", () => {
+    element("demo-examples").hidden = element("mode").value !== "demo";
+  });
 
-element("demo-examples").addEventListener("click", event => {
-  const button = event.target.closest("[data-question]");
-  if (button) {
-    element("question").value = button.dataset.question;
-    element("question").focus();
+  element("demo-examples").addEventListener("click", event => {
+    const button = event.target.closest("[data-question]");
+    if (button) {
+      element("question").value = button.dataset.question;
+      element("question").focus();
+    }
+  });
+
+  element("form").addEventListener("submit", async event => {
+    event.preventDefault();
+    try {
+      const result = await api("/api/jobs", {
+        question: element("question").value, variant: element("variant").value,
+        dataset: element("dataset").value, demo: element("mode").value === "demo"
+      });
+      void select(result.id);
+      await history();
+    } catch (error) {
+      element("status").textContent = error.message;
+    }
+  });
+
+  element("cancel").addEventListener("click", async () => {
+    if (selected === null) return;
+    const id = selected;
+    try {
+      await api("/api/jobs/" + id + "/cancel", {});
+      if (id === selected) void select(id);
+    } catch (error) {
+      element("status").textContent = error.message;
+    }
+  });
+
+  history().catch(error => { element("status").textContent = error.message; });
+}
+
+const architectures = {pipeline: "Pipeline", agent: "Agent", mas1: "MAS-1", mas2: "MAS-2"};
+
+function resultTable(rows) {
+  if (!rows?.length) return tag("p", "Строк нет.");
+  const table = tag("table", "");
+  const head = table.createTHead().insertRow();
+  head.append(tag("th", "Группа"), tag("th", "Значение"));
+  const body = table.createTBody();
+  for (const row of rows) {
+    body.insertRow().append(tag("td", row.label), tag("td", chartNumbers.format(row.value)));
   }
-});
+  return table;
+}
 
-element("form").addEventListener("submit", async event => {
-  event.preventDefault();
-  try {
-    const result = await api("/api/jobs", {
-      question: element("question").value, variant: element("variant").value,
-      dataset: element("dataset").value, demo: element("mode").value === "demo"
-    });
-    void select(result.id);
-    await history();
-  } catch (error) {
-    element("status").textContent = error.message;
+function section(title, ...children) {
+  const block = tag("details", "");
+  block.append(tag("summary", title), ...children);
+  return block;
+}
+
+function showRecord(record) {
+  chartObserver?.disconnect();
+  const {result: r, assessment: score} = record;
+  const rows = r.rows || [];
+  const metrics = r.metrics;
+  element("pilot-run").hidden = false;
+  element("pilot-heading").textContent = architectures[record.configuration] + " · " + (statuses[r.status] || r.status);
+  element("pilot-summary").textContent = r.report?.summary || r.message || reasons[r.reason] || r.reason;
+  element("pilot-figure").hidden = !rows.length;
+  if (rows.length) drawChart(rows, r.report.chart, r, "pilot-");
+  const content = element("pilot-details");
+  content.replaceChildren();
+  if (score.correct_undelivered) content.append(tag("p", "Промежуточная таблица совпала с эталоном. Пользователь её не получил."));
+  if (score.first_candidate_success === false && score.table_correct && r.status === "answered") {
+    content.append(tag("p", "Первый кандидат не дал верной таблицы. В итоговом ответе таблица совпала с эталоном."));
   }
-});
-
-element("cancel").addEventListener("click", async () => {
-  if (selected === null) return;
-  const id = selected;
-  try {
-    await api("/api/jobs/" + id + "/cancel", {});
-    if (id === selected) void select(id);
-  } catch (error) {
-    element("status").textContent = error.message;
+  if (score.table_correct != null) {
+    const verdict = value => value ? "верно" : "ошибка";
+    content.append(tag("p", "Автооценка · таблица: " + verdict(score.table_correct) +
+      " · график: " + verdict(score.chart_correct) + " · формат: " + verdict(score.format_correct)));
+    if (record.reference_rows) content.append(section("Эталонная таблица", resultTable(record.reference_rows)));
+  } else {
+    content.append(tag("p", "Автооценка объяснения · " + (score.disposition_correct ? "зачтено" : "не зачтено") +
+      ". Окончательный разбор формулировки выполняется по ручной рубрике."));
   }
-});
+  const first = r.steps.find(step => step.first_candidate);
+  if (score.first_candidate_success !== null) {
+    content.append(section("Первый SQL и результат",
+      tag("pre", first?.sql || "Текст первого SQL не записан."), resultTable(r.first_rows)));
+  }
+  for (const step of r.steps) {
+    if (step.kind === "sql") {
+      const title = [step.role, step.round && "раунд " + step.round, step.error || "SQL"].filter(Boolean).join(" · ");
+      const detail = section(title, tag("pre", step.sql || "Текст SQL не записан."));
+      if (step.result_rows) detail.append(resultTable(step.result_rows));
+      if (step.reason) detail.append(tag("p", step.reason));
+      content.append(detail);
+    } else if (step.kind === "verification" || step.kind === "arbitration") {
+      const decision = step.kind === "verification" ? (step.accepted ? "принято" : "на исправление")
+        : step.selected_role || (step.index != null ? "кандидат " + (step.index + 1) : "на исправление");
+      content.append(tag("p", [step.role, decision, step.target, step.reason].filter(Boolean).join(" · ")));
+    } else if (step.kind === "error" || step.kind === "plan") {
+      content.append(section(step.role + (step.kind === "plan" ? " · план" : " · ошибка"),
+        tag("p", step.instruction || step.message || "")));
+    }
+  }
+  if (rows.length) content.append(section("Итоговый SQL и таблица", tag("pre", r.sql), resultTable(rows)));
+  const count = key => metrics[key] == null ? "неизвестно" : numbers.format(metrics[key]);
+  content.append(tag("p", "Вызовы модели · " + count("calls") + "　SQL · " + count("sql_calls") +
+    "　MCP · " + count("mcp_calls") + "　Токены вход / выход · " + count("input_tokens") + " / " + count("output_tokens")));
+}
 
-history().catch(error => { element("status").textContent = error.message; });
+function pilotCost(metrics) {
+  const unit = " " + metrics.currency;
+  if (metrics.cost != null) return chartNumbers.format(metrics.cost) + unit;
+  return metrics.known_cost == null ? "неизвестно" : "неизвестно (≥ " + chartNumbers.format(metrics.known_cost) + unit + ")";
+}
+
+function showPilot(plan, records) {
+  if (plan.phase !== "pilot" || !plan.model || !Number.isInteger(plan.runs) || plan.runs < 1) {
+    throw Error("Выберите план пилота Olist.");
+  }
+  const groups = new Map(), seen = new Set();
+  for (const record of records) {
+    const r = record.result;
+    if (!r || r.demo || r.model === "demo-scripted-v1" || r.dataset !== "olist" ||
+        r.model !== plan.model || !Object.hasOwn(architectures, record.configuration) ||
+        r.variant !== record.configuration || !Number.isInteger(record.repeat) || record.repeat < 1 ||
+        record.repeat > plan.repeats || !/^D0[1-4]$/.test(record.task) ||
+        (plan.campaign_id && plan.campaign_id !== record.campaign_id) ||
+        typeof record.assessment?.final_success !== "boolean" || !Array.isArray(r.steps) || !r.metrics) {
+      throw Error("Записи не соответствуют плану пилота.");
+    }
+    const group = record.task + " · повтор " + record.repeat;
+    const key = group + record.configuration;
+    if (seen.has(key)) throw Error("В записи пилота повторяется запуск одной конфигурации.");
+    seen.add(key);
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(record);
+  }
+  if (seen.size > plan.runs) throw Error("Количество записей превышает план.");
+  element("pilot-status").textContent = (seen.size === plan.runs ? "Запись пилота" : "Частичная запись") +
+    " · " + seen.size + " из " + plan.runs + " · " + plan.model + " · " + plan.evaluator_version;
+  element("pilot-body").hidden = !seen.size;
+  if (!seen.size) return;
+  const tasks = element("pilot-task");
+  tasks.replaceChildren(...[...groups.keys()].sort().map(key => new Option(key, key)));
+  function selectTask() {
+    const group = groups.get(tasks.value);
+    element("pilot-question").textContent = group[0].result.question;
+    const list = element("pilot-list");
+    list.replaceChildren();
+    for (const [id, name] of Object.entries(architectures)) {
+      const rec = group.find(row => row.configuration === id);
+      const tr = list.insertRow();
+      if (!rec) {
+        tr.append(tag("td", name));
+        const cell = tr.insertCell(); cell.colSpan = 4; cell.textContent = "Нет записи";
+        continue;
+      }
+      const button = tag("button", name);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        for (const item of list.querySelectorAll("button")) item.setAttribute("aria-pressed", String(item === button));
+        showRecord(rec);
+      });
+      const score = rec.assessment, metrics = rec.result.metrics;
+      tr.insertCell().append(button);
+      tr.append(tag("td", score.first_candidate_success == null ? "Неприменимо" : score.first_candidate_success ? "Верно" : "Ошибка"),
+        tag("td", score.final_success ? "Успех" : "Неуспех"),
+        tag("td", metrics.seconds == null ? "неизвестно" : numbers.format(metrics.seconds)),
+        tag("td", pilotCost(metrics)));
+    }
+    list.querySelector("button")?.click();
+  }
+  tasks.onchange = selectTask;
+  selectTask();
+}
+
+function initPilot(archive) {
+  document.title = "Разбор пилота · Salesbench";
+  element("analysis").hidden = true;
+  element("pilot").hidden = false;
+  document.querySelector(".history-panel").hidden = true;
+  const link = element("pilot-link");
+  if (archive) link.hidden = true;
+  else { link.textContent = "Анализ продаж"; link.href = "/"; }
+  function failed(error) {
+    chartObserver?.disconnect();
+    element("pilot-body").hidden = true;
+    element("pilot-status").textContent = "Не удалось открыть пилот. " + error.message;
+  }
+  if (archive) {
+    try {
+      const data = JSON.parse(archive.textContent);
+      showPilot(data.plan, data.records);
+    } catch (error) { failed(error); }
+  }
+  element("pilot-files").addEventListener("change", async event => {
+    try {
+      const files = Array.from(event.target.files);
+      const plan = files.find(file => file.name === "plan.json");
+      const runs = files.find(file => file.name === "runs.jsonl");
+      if (!plan || !runs) throw Error("Выберите вместе plan.json и runs.jsonl.");
+      const lines = (await runs.text()).split(/\r?\n/).filter(line => line.trim());
+      showPilot(JSON.parse(await plan.text()), lines.map(line => JSON.parse(line)));
+    } catch (error) { failed(error); }
+  });
+}
+
+const archive = element("archive");
+if (archive || new URLSearchParams(location.search).get("view") === "pilot") initPilot(archive);
+else initAnalysis();

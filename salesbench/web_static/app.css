@@ -184,3 +184,16 @@ dd { margin: 0; }
   font-size: .8rem;
 }
 .example:hover { color: var(--accent); border-color: var(--accent); }
+.topbar nav { margin-left: auto; margin-right: 1.3rem; font-size: .9rem; }
+#pilot { width: min(940px, calc(100% - 2rem)); margin-top: 2rem; }
+#pilot h1 { margin-bottom: .7rem; }
+.file-label { display: grid; gap: .55rem; background: white; border: 1px solid var(--line); padding: 1rem; border-radius: .65rem; }
+#pilot-status { color: var(--muted); overflow-wrap: anywhere; }
+#pilot-question { margin-top: 1.3rem; }
+.comparison td, .comparison th { text-align: left; }
+.comparison button { padding: .35rem .65rem; color: var(--accent); background: white; border: 1px solid var(--line); border-radius: .4rem; }
+.comparison button[aria-pressed=true] { color: white; background: var(--accent); }
+#pilot-details details { overflow: auto; }
+#pilot-chart-source { color: var(--muted); display: block; font-size: .875rem; }
+#pilot-chart { margin-top: 1rem; font-variant-numeric: tabular-nums; }
+#pilot-chart input[type=range] { width: 100%; accent-color: var(--accent); }
