@@ -183,3 +183,64 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["calls"], 2)
         self.assertEqual(result["metrics"]["sql_calls"], 1)
         self.assertEqual(result["status"], "incomplete")
+
+    def test_parse_error_alias_and_literal(self):
+        from pglast.parser import ParseError
+        from salesbench.sql_guard import parse_diagnostic
+        bad = "SELECT 'do' label, count(do.id) value FROM orders AS do"
+        with self.assertRaises(ParseError) as caught:
+            validate(bad, self.schema, FIXTURE_TABLES)
+        self.assertIn('ord_d', parse_diagnostic(caught.exception))
+        good = "SELECT 'do' label, count(*) value FROM orders AS ord_d"
+        self.assertEqual(validate(good, self.schema, FIXTURE_TABLES), good)
+        self.assertEqual(query(self.db, good), [{"label": "do", "value": 48}])
+
+    def test_parser_feedback_reaches_retry(self):
+        bad = "SELECT 'Заказы' label, count(*) value FROM orders AS do"
+        for variant in ('pipeline', 'agent', 'mas1', 'mas2'):
+            with self.subTest(variant=variant):
+                from threading import Lock
+                lock = Lock()
+                seen = []
+                def provider(request, timeout):
+                    messages = json.loads(request.data)['messages']
+                    system = messages[0]['content']
+                    context = json.loads(messages[1]['content'])
+                    with lock:
+                        seen.append((system, context))
+                    feedback = context.get('last_error', '')
+                    if 'метрика и зерно' in system:
+                        return api_response(dict(action='coordinate', instruction='Считать', independent_check=True))
+                    if 'производственный план' in system:
+                        return api_response(dict(action='plan', instruction='Считать'))
+                    if 'Выбери индекс' in system:
+                        return api_response(dict(action='select', index=0, reason='Верно'))
+                    if 'По умолчанию прими' in system:
+                        return api_response(dict(ok=True))
+                    if 'статистике верни' in system:
+                        return api_response(OUTPUT)
+                    if context.get('rows'):
+                        return api_response(dict(action='report', **OUTPUT))
+                    body = dict(action='sql', sql=COUNT if 'ord_d' in feedback else bad)
+                    if variant == 'pipeline':
+                        body['chart'] = 'bar'
+                    return api_response(body)
+                with patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}), patch('salesbench.backend.LIVE_HTTP.open', side_effect=provider):
+                    result = run('Сколько заказов?', variant, 'fixture', self.settings, db=self.db)
+                errors = [e for e in result['steps'] if e.get('error') == 'ParseError']
+                self.assertEqual(len(errors), 2 if variant == 'mas2' else 1)
+                self.assertTrue(all('ord_d' in e['reason'] for e in errors))
+                if variant == 'pipeline':
+                    self.assertEqual(result['metrics']['calls'], 1)
+                    self.assertEqual(result['status'], 'incomplete')
+                else:
+                    self.assertEqual(result['status'], 'answered', result['steps'])
+                    self.assertTrue(any('ord_d' in c.get('last_error', '') for _, c in seen))
+                    if variant == 'mas2':
+                        coordinator = [c for s, c in seen if 'метрика и зерно' in s]
+                        self.assertEqual(len(coordinator), 2)
+                        self.assertIn('Основной SQL', coordinator[1]['last_error'])
+                        self.assertIn('Независимый SQL', coordinator[1]['last_error'])
+                        workers = [c for _, c in seen if 'independent_focus' in c]
+                        self.assertEqual(len(workers), 3)
+                        self.assertIn('ord_d', workers[-1]['last_error'])

@@ -13,12 +13,12 @@ from . import catalog, contracts
 from .backend import Backend, BudgetExceeded
 from .catalog_client import fetch
 from .database import Database
-from .sql_guard import validate
+from .sql_guard import parse_diagnostic, validate
 from .tools import make_report, query, statistics
 
-PROMPT_VERSION = "analysis-v2"
+PROMPT_VERSION = "analysis-v5"
 CONFIG_VERSION = "analysis-config-v1"
-PROMPTS = json.loads((Path(__file__).with_name("prompts") / (PROMPT_VERSION + ".json")).read_text())
+PROMPTS = json.loads((Path(__file__).with_name("prompts") / (PROMPT_VERSION + ".json")).read_text(encoding="utf-8"))
 VARIANTS = ("pipeline", "agent", "mas1", "mas2")
 DATASETS = ("fixture", "olist")
 
@@ -160,7 +160,10 @@ class Analysis:
         except Exception as exc:
             code = getattr(exc, "sqlstate", None)
             event["error"] = code or type(exc).__name__
-            if isinstance(exc, ValueError):
+            diagnostic = parse_diagnostic(exc)
+            if diagnostic:
+                event["reason"] = diagnostic
+            elif isinstance(exc, ValueError):
                 event["reason"] = str(exc)
             raise
         finally:
@@ -222,7 +225,7 @@ class Analysis:
 
     def record_problem(self, role, exc):
         code = getattr(exc, "sqlstate", None)
-        message = str(exc) if type(exc) is ValueError else code or type(exc).__name__
+        message = parse_diagnostic(exc) or (str(exc) if type(exc) is ValueError else code or type(exc).__name__)
         if code in {"42703", "42702", "42803", "42804", "42883"}:
             message += ": " + exc.diag.message_primary
         self.problem = message[:400]
@@ -271,17 +274,17 @@ class Analysis:
                 target = "Analyst" if role in ("Analyst", "Critic") else "SQL"
         raise BudgetExceeded("repair_limit")
 
-    def worker(self, instruction, lens, round_number, primary):
+    def worker(self, instruction, lens, round_number, primary, last_error=""):
         try:
             return self.execute(
-                self.call("SQL", instruction=instruction, independent_focus=lens),
+                self.call("SQL", instruction=instruction, independent_focus=lens, last_error=last_error),
                 lens, track=False, round_number=round_number, primary=primary,
             )
         except BudgetExceeded as exc:
             self.events.append(dict(kind="error", role=lens, message=str(exc)))
         except Exception as exc:
             self.events.append(dict(kind="error", role=lens,
-                                    message=getattr(exc, "sqlstate", None) or type(exc).__name__))
+                                    message=parse_diagnostic(exc) or getattr(exc, "sqlstate", None) or type(exc).__name__))
         return None
 
     def mas2(self):
@@ -301,12 +304,28 @@ class Analysis:
                     jobs = [pool.submit(self.worker, current, lens, 1, i == 0) for i, lens in enumerate(lenses)]
                     outcomes = [job.result() for job in jobs]
             else:
-                outcomes = [self.worker(current, lenses[0], attempt + 1, attempt == 0)]
+                outcomes = [self.worker(current, lenses[0], attempt + 1, attempt == 0, self.problem)]
             if self.first is None:
                 self.first = outcomes[0] or Candidate("", [])
             candidates = [candidate for candidate in outcomes if candidate]
             if not candidates:
-                self.problem = "Не получен SQL, который выполняется"
+                diagnostics = [e for e in self.events if e.get("kind") == "sql"
+                               and e.get("round") == attempt + 1 and e.get("error")]
+                self.problem = "\n".join(
+                    e["role"] + ": " + e.get("reason", e["error"])
+                    for e in sorted(diagnostics, key=lambda e: e["role"])
+                ) or "Не получен SQL, который выполняется"
+                if not self.backend.usage_known:
+                    raise BudgetExceeded("usage_unknown")
+                if attempt + 1 < self.backend.args.max_attempts:
+                    plan = self.call("Coordinator", last_error=self.problem)
+                    if self.disposition(plan):
+                        return
+                    if plan.get("action") != "coordinate":
+                        raise ValueError("Некорректный план координатора")
+                    instruction = required_text(plan, "instruction")
+                    self.events.append(dict(kind="plan", role="Coordinator", instruction=instruction,
+                                            parallel=False, last_error=self.problem))
                 continue
             self.candidate = candidates[0]
             candidates_preview = [candidate.preview() for candidate in candidates]

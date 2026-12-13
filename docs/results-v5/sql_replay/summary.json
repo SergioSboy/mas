@@ -1,0 +1,15 @@
+{
+  "source_sha256": "8a45727fc11dbc8f12997c0251b684a24d70db9a23a686bdd0488336b860d4da",
+  "runs": 288,
+  "counts": {
+    "historical_parse_errors": 144,
+    "parser_near_do": 138,
+    "guard_passed": 134,
+    "returned_rows": 102,
+    "gold_matches": 73,
+    "query_failed": 32,
+    "other_parse_error": 6,
+    "guard_failed": 4
+  },
+  "model_calls": 0
+}

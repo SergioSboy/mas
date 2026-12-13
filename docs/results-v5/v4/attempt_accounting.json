@@ -1,0 +1,11 @@
+{
+  "known_cost": 50.48070814999999,
+  "unknown_attempts": 0,
+  "total_cost": 50.48070814999999,
+  "additional_unknown_reserve": 0.0,
+  "budget_accounted": 50.48070814999999,
+  "currency": "RUB",
+  "attempts": 288,
+  "completed_unique_runs": 288,
+  "excluded_attempts": []
+}

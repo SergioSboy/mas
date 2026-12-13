@@ -1,0 +1,18 @@
+{
+  "known_cost": 49.31021954000003,
+  "unknown_attempts": 1,
+  "total_cost": null,
+  "additional_unknown_reserve": 4.20842052,
+  "budget_accounted": 53.518640060000024,
+  "currency": "RUB",
+  "attempts": 289,
+  "completed_unique_runs": 288,
+  "excluded_attempts": [
+    {
+      "repeat": 2,
+      "task": "E02",
+      "configuration": "mas1_without_critic",
+      "reason": "usage_unknown"
+    }
+  ]
+}

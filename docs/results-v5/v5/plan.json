@@ -1,0 +1,40 @@
+{
+  "phase": "full",
+  "tasks": 16,
+  "configurations": 6,
+  "runs": 288,
+  "repeats": 3,
+  "seed": 161,
+  "llm_call_limit": 3456,
+  "nominal_token_limit": 9216000,
+  "evaluator_version": "olist-evaluator-v2",
+  "model": "qwen/qwen3.6-flash",
+  "max_calls": 12,
+  "max_tokens": 32000,
+  "max_output_tokens": 1000,
+  "max_seconds": 120.0,
+  "max_attempts": 2,
+  "input_price": 22.23,
+  "output_price": 133.37,
+  "currency": "RUB",
+  "nominal_max_cost": 1229.13792,
+  "approved_budget": 150.0,
+  "budget_policy": "rolling_nominal_run_reserve",
+  "nominal_run_cost": 4.26784,
+  "dataset": {
+    "version": "2",
+    "files": {
+      "orders": "8df58ef3d2d7e9944010f7beecd9b75367f5588ec6e3c91cec19ae3345ef9ecf",
+      "sellers": "1f643d2b950373b85735e7794b20986f528d7a000432e7c6f9bcbb44d0846a0e",
+      "products": "3e6569628a17fbc75fd206ee357b59e20364b9afa90f5b6cd5b4d624c58aa9cc",
+      "customers": "983a422239e1712ded753b3bf9ecf47dc73f144d306029dcfa99e70a226883d2",
+      "geolocation": "b514f6fc991b9566aeba02aa5d67e2c3630f034b60a0e05aa0d082a3b66d88d6",
+      "order_items": "0bc4d068c4fe38cbb01bd90e8746e3c613fe7b4baef75fab7b0e329701c3e279",
+      "order_reviews": "012b61c7593e34f51fa614efdf802b9c7056ce6aae5307ddb93236e7cfc797d7",
+      "order_payments": "4f713964f2815dbbaa40b9488268c55aac3627bfce5aa96cf58d1f3616de3cc0",
+      "product_category_name_translation": "a81f0d1f27b27e7293f761bc79e3ce8f348ee39c4b3ed3e49bde38f478586278"
+    },
+    "server_version": 170012
+  },
+  "campaign_id": "20261213T120502_316412Z"
+}

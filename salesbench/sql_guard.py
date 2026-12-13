@@ -1,5 +1,8 @@
 """Restrict generated SQL to one read-only query over the selected catalog."""
 import json
+import re
+
+from pglast.parser import ParseError
 
 from pglast.parser import parse_sql_json
 
@@ -15,6 +18,21 @@ TYPES = frozenset("""
 FORBIDDEN = frozenset({
     "IntoClause", "LockingClause", "RangeFunction", "RangeTableFunc", "TableFunc",
 })
+
+
+def parse_diagnostic(exc):
+    """Bounded parser feedback; never rewrite the submitted SQL."""
+    if not isinstance(exc, ParseError):
+        return None
+    message = str(exc.args[0]) if exc.args else "syntax error"
+    message = " ".join(message.split())[:220]
+    index = exc.args[1] if len(exc.args) > 1 else None
+    result = "ParseError: " + message
+    if type(index) is int and index >= 0:
+        result += f" (parser index {index})"
+    if re.search(r'at or near ["\']do["\']', message, re.IGNORECASE):
+        result += ". Если do — псевдоним, переименуй его в ord_d в объявлении и во всех ссылках."
+    return result
 
 
 def validate(statement, schema, tables):
