@@ -71,9 +71,33 @@ class Backend:
                 result=self.scripted(role,board)
                 event['usage']=dict(input_tokens=0,output_tokens=0)
             else:
-                request=urllib.request.Request(self.args.endpoint.rstrip('/')+'/chat/completions',
-                    data=json.dumps(dict(model=self.args.model,messages=[dict(role='system',content=system),dict(role='user',content=text)],response_format=dict(type='json_object'),max_completion_tokens=self.args.max_output_tokens)).encode(),
-                    headers={'Content-Type':'application/json','Authorization':'Bearer '+os.environ['OPENAI_API_KEY']},method='POST')
+                payload = dict(
+                    model=self.args.model,
+                    messages=[
+                        dict(role="system", content=system),
+                        dict(role="user", content=text),
+                    ],
+                    response_format=dict(type="json_object"),
+                    max_completion_tokens=self.args.max_output_tokens,
+                )
+
+                if (
+                    self.args.model == "qwen/qwen3.6-flash"
+                    and self.args.endpoint.rstrip("/")
+                    == "https://polza.ai/api/v1"
+                ):
+                    payload["reasoning"] = {"enabled": False}
+                    event["reasoning_requested"] = False
+
+                request = urllib.request.Request(
+                    self.args.endpoint.rstrip("/") + "/chat/completions",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],
+                    },
+                    method="POST",
+                )
                 timeout=min(45,max(0.1,self.args.max_seconds-self.elapsed()))
                 open_request = LIVE_HTTP.open if versioned else urllib.request.urlopen
                 with open_request(request, timeout=timeout) as response:
@@ -86,7 +110,22 @@ class Backend:
                     for field in ("model", "provider", "system_fingerprint"):
                         if isinstance(body.get(field), str):
                             event[f"reported_{field}"] = body[field][:200]
-                result=json.loads(body['choices'][0]['message']['content'])
+                choice = body["choices"][0]
+                event["finish_reason"] = choice.get("finish_reason")
+
+                details = usage.get("completion_tokens_details") or {}
+                reasoning_tokens = details.get("reasoning_tokens")
+
+                if type(reasoning_tokens) is int:
+                    event["reasoning_tokens"] = reasoning_tokens
+
+                content = choice["message"].get("content")
+
+                event["content_length"] = (
+                    len(content) if isinstance(content, str) else 0
+                )
+
+                result = json.loads(content or "")
             if not isinstance(result,dict):
                 raise ValueError('Модель вернула не JSON-объект')
             if not versioned:

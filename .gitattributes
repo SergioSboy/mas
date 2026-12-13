@@ -7,3 +7,5 @@
 *.command text eol=lf
 *.sh text eol=lf
 *.pptx binary
+salesbench/prompts/analysis-v5.json -text
+salesbench/prompts/analysis-v5.json whitespace=cr-at-eol
